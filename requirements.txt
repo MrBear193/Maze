@@ -1,0 +1,7 @@
+arcade
+paho-mqtt
+PyNaCl
+sounddevice
+numpy
+requests
+python-dotenv
