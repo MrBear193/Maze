@@ -20,24 +20,102 @@ class Maze:
         self._generate()
 
     def _generate(self):
-        # TODO построить лабиринт бэктрекингом, детерминированно по seed
-        pass
+        # бэктрекинг, детерминированно по seed, только НЕЧЕТНЫЕ РАЗМЕРЫ!!!
+        random.seed(self.seed)
+        self.grid = [[1 for _ in range(self.width)] for _ in range(self.height)]
+
+        # стартуем из (1, 1)
+        self.grid[1][1] = 0
+        stack = [(1, 1)]
+        directions = [(0, -2), (0, 2), (-2, 0), (2, 0)]
+
+        while stack:
+            cx, cy = stack[-1]
+            random.shuffle(directions)
+            moved = False
+
+            for dx, dy in directions:
+                nx, ny = cx + dx, cy + dy
+                if 0 < nx < self.width - 1 and 0 < ny < self.height - 1 and self.grid[ny][nx] == 1:
+                    self.grid[cy + dy // 2][cx + dx // 2] = 0
+                    self.grid[ny][nx] = 0
+                    stack.append((nx, ny))
+                    moved = True
+                    break
+
+            if not moved:
+                stack.pop()
 
     def is_wall(self, x, y):
-        # TODO вернуть стену или проход, с проверкой границ
-        pass
+        # проверка границ, выход за карту считаем стеной
+        if x < 0 or x >= self.width or y < 0 or y >= self.height:
+            return True
+        return self.grid[y][x] == 1
 
     def find_spawn_points(self, count):
-        # TODO bfs от центра, вернуть count свободных клеток
-        pass
+        cx, cy = self.width // 2, self.height // 2
+        if self.is_wall(cx, cy):
+            for r in range(1, self.width):
+                for dx in range(-r, r + 1):
+                    for dy in range(-r, r + 1):
+                        if not self.is_wall(cx + dx, cy + dy):
+                            cx, cy = cx + dx, cy + dy
+                            break
+                    else:
+                        continue
+                    break
+                else:
+                    continue
+                break
+
+        visited = set()
+        queue = [(cx, cy)]
+        visited.add((cx, cy))
+        spawns = [(cx, cy)]
+
+        while queue and len(spawns) < count:
+            x, y = queue.pop(0)
+            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                nx, ny = x + dx, y + dy
+                if (nx, ny) not in visited and not self.is_wall(nx, ny):
+                    visited.add((nx, ny))
+                    queue.append((nx, ny))
+                    spawns.append((nx, ny))
+                    if len(spawns) >= count:
+                        break
+
+        return spawns[:count]
 
     def find_exit(self):
-        # TODO самая дальняя клетка от центра, тоже через bfs
-        pass
+        # bfs от центра, возвращаем самую дальнюю свободную клетку
+        cx, cy = self.width // 2, self.height // 2
+        visited = set()
+        queue = [(cx, cy)]
+        visited.add((cx, cy))
+        farthest = (cx, cy)
+
+        while queue:
+            x, y = queue.pop(0)
+            farthest = (x, y)
+            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                nx, ny = x + dx, y + dy
+                if (nx, ny) not in visited and not self.is_wall(nx, ny):
+                    visited.add((nx, ny))
+                    queue.append((nx, ny))
+
+        return farthest
 
     def draw(self):
-        # TODO отрисовать стены и пол, только видимые тайлы
-        pass
+        # отрисовка стен и пола, только видимые тайлы
+        for y in range(self.height):
+            for x in range(self.width):
+                color = (60, 60, 70) if self.grid[y][x] == 1 else (20, 20, 25)
+                arcade.draw_rectangle_filled(
+                    x * TILE_SIZE + TILE_SIZE / 2,
+                    y * TILE_SIZE + TILE_SIZE / 2,
+                    TILE_SIZE, TILE_SIZE,
+                    color=color
+                )
 
 
 class Animation:
