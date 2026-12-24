@@ -24,7 +24,6 @@ class Maze:
         random.seed(self.seed)
         self.grid = [[1 for _ in range(self.width)] for _ in range(self.height)]
 
-        # стартуем из (1, 1)
         self.grid[1][1] = 0
         stack = [(1, 1)]
         directions = [(0, -2), (0, 2), (-2, 0), (2, 0)]
@@ -53,7 +52,6 @@ class Maze:
         return self.grid[y][x] == 1
 
     def _nearest_passage(self, start_x, start_y):
-        """BFS от точки, возвращает ближайший проход (для спавна на стене)"""
         visited = set()
         queue = [(start_x, start_y)]
         visited.add((start_x, start_y))
@@ -70,7 +68,7 @@ class Maze:
         return None
 
     def find_spawn_points(self, count):
-        """Находит точки спавна по периметру карты (до 8 точек)."""
+        """Находит точки спавна по периметру карты"""
         perimeter = [
             (0, 0),                                    # верхний левый
             (self.width - 1, 0),                       # верхний правый
@@ -95,29 +93,22 @@ class Maze:
         return spawns
 
     def find_exit(self, spawns):
-        """
-        Находит клетку, максимально удаленную от ВСЕХ точек спавна (Multi-source BFS).
-        Это гарантирует, что выход будет в самом глубоком углу лабиринта 
-        относительно всех игроков, а не просто относительно центра.
-        """
         if not spawns:
             spawns = [(self.width // 2, self.height // 2)]
             
         dist = [[-1] * self.width for _ in range(self.height)]
         queue = []
         
-        # Инициализируем очередь всеми спавнами одновременно (волна стартует отовсюду)
         for sx, sy in spawns:
             dist[sy][sx] = 0
             queue.append((sx, sy))
             
         max_dist = 0
-        farthest = (self.width // 2, self.height // 2) # запасной вариант
+        farthest = (self.width // 2, self.height // 2)
         
         while queue:
             x, y = queue.pop(0)
             
-            # Постоянно обновляем самую дальнюю точку, до которой дошла волна
             if dist[y][x] >= max_dist:
                 max_dist = dist[y][x]
                 farthest = (x, y)
