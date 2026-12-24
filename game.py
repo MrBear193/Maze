@@ -171,9 +171,69 @@ class Player:
             "torch_off": None,
         }
 
-    def update(self, dt, maze):
-        # TODO движение с коллизиями и скольжением
-        # TODO выбрать анимацию по dx, dy и facing
+    def move(self, dx, dy, maze, dt):
+        """Движение с раздельными коллизиями"""
+        if dx == 0 and dy == 0:
+            self.set_animation("idle")
+            return
+
+        self.set_animation("walk")
+
+        # Нормализация диагонали
+        length = (dx * dx + dy * dy) ** 0.5
+        if length > 0:
+            dx = (dx / length) * PLAYER_SPEED * dt
+            dy = (dy / length) * PLAYER_SPEED * dt
+
+        # Движение по оси X и проверка коллизий
+        new_x = self.x + dx
+        if not self._check_collision(new_x, self.y, maze):
+            self.x = new_x
+
+        # Движение по оси Y и проверка коллизий
+        new_y = self.y + dy
+        if not self._check_collision(self.x, new_y, maze):
+            self.y = new_y
+    
+    def _check_collision(self, x, y, maze):
+
+        r = self.radius
+        # Квадрат хитбоксов
+        points = [
+            (x - r, y - r),  # верхний левый
+            (x + r, y - r),  # верхний правый
+            (x - r, y + r),  # нижний левый
+            (x + r, y + r)   # нижний правый
+        ]
+        
+        for px, py in points:
+            tx = int(px // TILE_SIZE)
+            ty = int(py // TILE_SIZE)
+            if maze.is_wall(tx, ty):
+                return True  # 
+                
+        return False
+    
+    def update(self, dt, maze, keys):
+        """update :/"""
+        dx = 0.0
+        dy = 0.0
+
+        if keys.get("up", False) or keys.get("w", False):
+            dy += 1
+            self.facing = "up"
+        if keys.get("down", False) or keys.get("s", False):
+            dy -= 1
+            self.facing = "down"
+        if keys.get("left", False) or keys.get("a", False):
+            dx -= 1
+            self.facing = "left"
+        if keys.get("right", False) or keys.get("d", False):
+            dx += 1
+            self.facing = "right"
+
+        self.move(dx, dy, maze, dt)
+
         if self.animations.get(self.current_animation):
             self.animations[self.current_animation].update(dt)
 
@@ -190,24 +250,33 @@ class Player:
         self.torch_on = not self.torch_on
 
     def draw(self):
-        # TODO нарисовать текущий кадр анимации
-        pass
-
+        """Временная отрисовка TODO: Поменять"""
+        arcade.draw_circle_filled(self.x, self.y, self.radius, arcade.color.YELLOW)
+        
+        if self.torch_on:
+            for r, alpha in [(TORCH_RADIUS, 30), (TORCH_RADIUS * 0.7, 50), (TORCH_RADIUS * 0.4, 80)]:
+                arcade.draw_circle_filled(self.x, self.y, r, (255, 150, 50, alpha))
 
 class GameView(arcade.View):
     """Игровой вид"""
 
-    def __init__(self, seed=42, width_tiles=41, height_tiles=41):
+    def __init__(self, seed=42, width_tiles=41, height_tiles=41, net=None):
         super().__init__()
+        self.net = net  # Для мультиплеера
         self.maze = Maze(seed, width_tiles, height_tiles)
         self.world_width = width_tiles * TILE_SIZE
         self.world_height = height_tiles * TILE_SIZE
-        self.player = Player(TILE_SIZE * 1.5, TILE_SIZE * 1.5)
-        self.camera = arcade.Camera(1280, 720)
-        self.left_pressed = False
-        self.right_pressed = False
-        self.up_pressed = False
-        self.down_pressed = False
+        
+        # Спавн игрока в первой найденной точке
+        spawns = self.maze.find_spawn_points(1)
+        spawn_x, spawn_y = spawns[0]
+        self.player = Player(spawn_x * TILE_SIZE + TILE_SIZE / 2, spawn_y * TILE_SIZE + TILE_SIZE / 2)
+        
+        self.camera = arcade.Camera2D()
+        self.keys = {
+            "up": False, "down": False, "left": False, "right": False,
+            "w": False, "s": False, "a": False, "d": False
+        }
         self._load_animations()
 
     def _load_animations(self):
@@ -215,19 +284,55 @@ class GameView(arcade.View):
         pass
 
     def on_update(self, delta_time):
-        # TODO применить ввод к player, update, и camera
-        pass
+        # Игрок
+        self.player.update(delta_time, self.maze, self.keys)
+        
+        target_x = self.player.x - self.window.width / 2
+        target_y = self.player.y - self.window.height / 2
+        
+        target_x = max(0, min(target_x, self.world_width - self.window.width))
+        target_y = max(0, min(target_y, self.world_height - self.window.height))
+        
+        self.camera.position = (target_x, target_y)
 
+    def on_key_press(self, key, modifiers):
+        if key in (arcade.key.UP, arcade.key.W):
+            self.keys["up"] = True
+            self.keys["w"] = True
+        if key in (arcade.key.DOWN, arcade.key.S):
+            self.keys["down"] = True
+            self.keys["s"] = True
+        if key in (arcade.key.LEFT, arcade.key.A):
+            self.keys["left"] = True
+            self.keys["a"] = True
+        if key in (arcade.key.RIGHT, arcade.key.D):
+            self.keys["right"] = True
+            self.keys["d"] = True
+            
+        if key == arcade.key.F:
+            self.player.toggle_torch()
+        if key == arcade.key.ESCAPE:
+            arcade.close_window()
+
+    def on_key_release(self, key, modifiers):
+        if key in (arcade.key.UP, arcade.key.W):
+            self.keys["up"] = False
+            self.keys["w"] = False
+        if key in (arcade.key.DOWN, arcade.key.S):
+            self.keys["down"] = False
+            self.keys["s"] = False
+        if key in (arcade.key.LEFT, arcade.key.A):
+            self.keys["left"] = False
+            self.keys["a"] = False
+        if key in (arcade.key.RIGHT, arcade.key.D):
+            self.keys["right"] = False
+            self.keys["d"] = False
+    
     def on_draw(self):
         self.clear(color=(10, 10, 15))
         self.camera.use()
-        # TODO нарисовать maze, player и темноту с факелом
-        pass
-
-    def on_key_press(self, key, modifiers):
-        # TODO wasd, стрелки, f для факела, esc для выхода
-        pass
-
-    def on_key_release(self, key, modifiers):
-        # TODO сбросить флаги движения
-        pass
+        
+        self.maze.draw()
+        self.player.draw()
+        
+        # TODO: темнота позже

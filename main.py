@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from net import NetHost, NetClient
+from game import GameView
 
 SCREEN_WIDTH = 1280
 SCREEN_HEIGHT = 720
@@ -33,6 +34,7 @@ class EchoRunApp(arcade.Window):
         self.mode = mode
         self.net = None
         self.scene = "LOBBY"
+        self.game_view = None
         
         if mode == "host":
             self.net = NetHost(code)
@@ -45,29 +47,49 @@ class EchoRunApp(arcade.Window):
             sys.exit(1)
 
     def on_update(self, delta_time: float):
-        if self.net:
-            self.net.handle_input()
+        # Маршрутизация обновлений в зависимости от сцены
+        if self.scene == "LOBBY":
+            if self.net:
+                self.net.handle_input()
+        elif self.scene == "GAME":
+            if self.game_view:
+                self.game_view.on_update(delta_time)
 
     def on_draw(self):
         self.clear()
+        
         if self.scene == "LOBBY":
             arcade.draw_text("СЕТЬ АКТИВНА", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 40, (255, 255, 255), 24, anchor_x="center")
             
             if isinstance(self.net, NetHost):
                 arcade.draw_text(f"Код комнаты: {self.net.room_code}", SCREEN_WIDTH/2, SCREEN_HEIGHT/2, (0, 255, 0), 20, anchor_x="center")
                 arcade.draw_text(f"Клиентов: {len(self.net.clients)}", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 30, (0, 255, 0), 20, anchor_x="center")
-
-                arcade.draw_text(f"Пинг до клиента: {self.net.get_ping():.0f} мс", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 60, (200, 200, 200), 16, anchor_x="center")
+                arcade.draw_text(f"Пинг: {self.net.get_ping():.0f} мс", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 60, (200, 200, 200), 16, anchor_x="center")
                 
             elif isinstance(self.net, NetClient):
                 status = "Подключено!" if self.net.joined else "Поиск хоста..."
                 arcade.draw_text(status, SCREEN_WIDTH/2, SCREEN_HEIGHT/2, (0, 255, 0), 20, anchor_x="center")
+                arcade.draw_text(f"Пинг: {self.net.get_ping():.0f} мс", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 30, (200, 200, 200), 16, anchor_x="center")
 
-                arcade.draw_text(f"Пинг до хоста: {self.net.get_ping():.0f} мс", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 30, (200, 200, 200), 16, anchor_x="center")
+            arcade.draw_text("Нажми ПРОБЕЛ, чтобы начать", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 100, (255, 255, 0), 16, anchor_x="center")
+
+        elif self.scene == "GAME":
+            if self.game_view:
+                self.game_view.on_draw()
 
     def on_key_press(self, key: int, modifiers: int):
         if key == arcade.key.ESCAPE:
             self.on_close()
+            
+        if self.scene == "LOBBY" and key == arcade.key.SPACE:
+            print("🚀 Запуск игры...")
+            self.scene = "GAME"
+            
+            # Генерируем seed из кода комнаты, чтобы у хоста и клиента он был одинаковый
+            seed = sum(ord(c) for c in self.net.room_code)
+            
+            # Создаем игровой мир и передаем ему сеть
+            self.game_view = GameView(seed=seed, width_tiles=41, height_tiles=41, net=self.net)
 
     def on_close(self):
         if self.net:
