@@ -8,3 +8,4 @@ venv/
 .idea/ 
 *.swp 
 .DS_Store 
+test.py

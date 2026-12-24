@@ -52,57 +52,82 @@ class Maze:
             return True
         return self.grid[y][x] == 1
 
-    def find_spawn_points(self, count):
-        cx, cy = self.width // 2, self.height // 2
-        if self.is_wall(cx, cy):
-            for r in range(1, self.width):
-                for dx in range(-r, r + 1):
-                    for dy in range(-r, r + 1):
-                        if not self.is_wall(cx + dx, cy + dy):
-                            cx, cy = cx + dx, cy + dy
-                            break
-                    else:
-                        continue
-                    break
-                else:
-                    continue
-                break
-
+    def _nearest_passage(self, start_x, start_y):
+        """BFS от точки, возвращает ближайший проход (для спавна на стене)"""
         visited = set()
-        queue = [(cx, cy)]
-        visited.add((cx, cy))
-        spawns = [(cx, cy)]
-
-        while queue and len(spawns) < count:
-            x, y = queue.pop(0)
-            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
-                nx, ny = x + dx, y + dy
-                if (nx, ny) not in visited and not self.is_wall(nx, ny):
-                    visited.add((nx, ny))
-                    queue.append((nx, ny))
-                    spawns.append((nx, ny))
-                    if len(spawns) >= count:
-                        break
-
-        return spawns[:count]
-
-    def find_exit(self):
-        # bfs от центра, возвращаем самую дальнюю свободную клетку
-        cx, cy = self.width // 2, self.height // 2
-        visited = set()
-        queue = [(cx, cy)]
-        visited.add((cx, cy))
-        farthest = (cx, cy)
+        queue = [(start_x, start_y)]
+        visited.add((start_x, start_y))
 
         while queue:
             x, y = queue.pop(0)
-            farthest = (x, y)
+            if not self.is_wall(x, y):
+                return (x, y)
             for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
                 nx, ny = x + dx, y + dy
-                if (nx, ny) not in visited and not self.is_wall(nx, ny):
+                if 0 <= nx < self.width and 0 <= ny < self.height and (nx, ny) not in visited:
                     visited.add((nx, ny))
                     queue.append((nx, ny))
+        return None
 
+    def find_spawn_points(self, count):
+        """Находит точки спавна по периметру карты (до 8 точек)."""
+        perimeter = [
+            (0, 0),                                    # верхний левый
+            (self.width - 1, 0),                       # верхний правый
+            (0, self.height - 1),                      # нижний левый
+            (self.width - 1, self.height - 1),         # нижний правый
+            (self.width // 2, 0),                      # середина верха
+            (self.width // 2, self.height - 1),        # середина низа
+            (0, self.height // 2),                     # середина лева
+            (self.width - 1, self.height // 2),        # середина права
+        ]
+
+        spawns = []
+        used = set()
+        for px, py in perimeter:
+            if len(spawns) >= count:
+                break
+            found = self._nearest_passage(px, py)
+            if found and found not in used:
+                spawns.append(found)
+                used.add(found)
+
+        return spawns
+
+    def find_exit(self, spawns):
+        """
+        Находит клетку, максимально удаленную от ВСЕХ точек спавна (Multi-source BFS).
+        Это гарантирует, что выход будет в самом глубоком углу лабиринта 
+        относительно всех игроков, а не просто относительно центра.
+        """
+        if not spawns:
+            spawns = [(self.width // 2, self.height // 2)]
+            
+        dist = [[-1] * self.width for _ in range(self.height)]
+        queue = []
+        
+        # Инициализируем очередь всеми спавнами одновременно (волна стартует отовсюду)
+        for sx, sy in spawns:
+            dist[sy][sx] = 0
+            queue.append((sx, sy))
+            
+        max_dist = 0
+        farthest = (self.width // 2, self.height // 2) # запасной вариант
+        
+        while queue:
+            x, y = queue.pop(0)
+            
+            # Постоянно обновляем самую дальнюю точку, до которой дошла волна
+            if dist[y][x] >= max_dist:
+                max_dist = dist[y][x]
+                farthest = (x, y)
+                
+            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < self.width and 0 <= ny < self.height and dist[ny][nx] == -1 and not self.is_wall(nx, ny):
+                    dist[ny][nx] = dist[y][x] + 1
+                    queue.append((nx, ny))
+                    
         return farthest
 
     def draw(self):
