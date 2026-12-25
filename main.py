@@ -5,6 +5,7 @@ import argparse
 import warnings
 from dotenv import load_dotenv
 
+warnings.filterwarnings("ignore", category=UserWarning, module="arcade.exceptions")
 load_dotenv()
 
 from net import NetHost, NetClient
@@ -27,15 +28,15 @@ class EchoRunApp(arcade.Window):
         if len(code) != 6 or not code.isalnum():
             print("❌ Код должен быть 6 символов (буквы и цифры)")
             sys.exit(1)
-        
+
         super().__init__(SCREEN_WIDTH, SCREEN_HEIGHT, f"Echo Run [{mode.upper()}]", resizable=False)
         arcade.set_background_color((10, 10, 15))
-        
+
         self.mode = mode
         self.net = None
         self.scene = "LOBBY"
         self.game_view = None
-        
+
         if mode == "host":
             self.net = NetHost(code)
             self.net.start()
@@ -47,7 +48,6 @@ class EchoRunApp(arcade.Window):
             sys.exit(1)
 
     def on_update(self, delta_time: float):
-        # Маршрутизация обновлений в зависимости от сцены
         if self.scene == "LOBBY":
             if self.net:
                 self.net.handle_input()
@@ -57,15 +57,15 @@ class EchoRunApp(arcade.Window):
 
     def on_draw(self):
         self.clear()
-        
+
         if self.scene == "LOBBY":
             arcade.draw_text("СЕТЬ АКТИВНА", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 + 40, (255, 255, 255), 24, anchor_x="center")
-            
+
             if isinstance(self.net, NetHost):
                 arcade.draw_text(f"Код комнаты: {self.net.room_code}", SCREEN_WIDTH/2, SCREEN_HEIGHT/2, (0, 255, 0), 20, anchor_x="center")
                 arcade.draw_text(f"Клиентов: {len(self.net.clients)}", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 30, (0, 255, 0), 20, anchor_x="center")
                 arcade.draw_text(f"Пинг: {self.net.get_ping():.0f} мс", SCREEN_WIDTH/2, SCREEN_HEIGHT/2 - 60, (200, 200, 200), 16, anchor_x="center")
-                
+
             elif isinstance(self.net, NetClient):
                 status = "Подключено!" if self.net.joined else "Поиск хоста..."
                 arcade.draw_text(status, SCREEN_WIDTH/2, SCREEN_HEIGHT/2, (0, 255, 0), 20, anchor_x="center")
@@ -78,18 +78,23 @@ class EchoRunApp(arcade.Window):
                 self.game_view.on_draw()
 
     def on_key_press(self, key: int, modifiers: int):
+        if self.scene == "GAME" and self.game_view:
+            self.game_view.on_key_press(key, modifiers)
+            return
+
         if key == arcade.key.ESCAPE:
             self.on_close()
-            
+
         if self.scene == "LOBBY" and key == arcade.key.SPACE:
             print("🚀 Запуск игры...")
             self.scene = "GAME"
-            
-            # Генерируем seed из кода комнаты, чтобы у хоста и клиента он был одинаковый
             seed = sum(ord(c) for c in self.net.room_code)
-            
-            # Создаем игровой мир и передаем ему сеть
-            self.game_view = GameView(seed=seed, width_tiles=41, height_tiles=41, net=self.net)
+            self.game_view = GameView(seed=seed, width_tiles=41, height_tiles=41,
+                                      net=self.net, is_host=(self.mode == "host"))
+
+    def on_key_release(self, key: int, modifiers: int):
+        if self.scene == "GAME" and self.game_view:
+            self.game_view.on_key_release(key, modifiers)
 
     def on_close(self):
         if self.net:
@@ -99,7 +104,7 @@ class EchoRunApp(arcade.Window):
 
 def main():
     args = parse_args()
-    
+
     if args.host:
         mode = "host"
     elif args.client:
@@ -108,7 +113,7 @@ def main():
         print("Используй: python main.py --host --code FAFS34")
         print("       или: python main.py --client --code FAFS34")
         sys.exit(1)
-    
+
     app = EchoRunApp(mode, args.code)
     arcade.run()
 

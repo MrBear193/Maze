@@ -1,17 +1,84 @@
-"""Логика мира, лабиринт, игрок, камера, темнота, анимации"""
+"""Логика мира: лабиринт, игрок, темнота, камера, сеть, экипировка, сундуки, звук."""
 import random
+import math
 import arcade
+from PIL import Image, ImageDraw
+
+try:
+    from sound import SoundBank
+except Exception:
+    SoundBank = None
 
 
-TILE_SIZE = 32
+TILE_SIZE = 120
 PLAYER_SPEED = 200
-PLAYER_RADIUS = 10
-TORCH_RADIUS = 150
+PLAYER_RADIUS = 16
+TORCH_RADIUS = 280
+DARK_SIZE = 3000
+TEX_SIZE = 1024
+STEP_RANGE = 1400
+
+SKINS = {
+    "default": (255, 220, 80),
+    "ninja":   (96, 100, 118),
+    "red":     (220, 60, 60),
+    "moss":    (120, 190, 130),
+}
+
+ACCESSORIES = {
+    "crown":      {"slot": "head",  "color": (255, 215, 0),   "size": 14,
+                   "offsets": {"down": (0, 15), "up": (0, 15), "left": (-2, 15), "right": (2, 15)}},
+    "beanie":     {"slot": "head",  "color": (206, 54, 58),   "size": 16,
+                   "offsets": {"down": (0, 13), "up": (0, 13), "left": (-2, 13), "right": (2, 13)}},
+    "hat_wizard": {"slot": "head",  "color": (118, 62, 176),  "size": 20,
+                   "offsets": {"down": (0, 16), "up": (0, 16), "left": (-2, 16), "right": (2, 16)}},
+    "bracelet":   {"slot": "hands", "color": (255, 200, 50),  "size": 6,
+                   "offsets": {"down": (13, -3), "up": (13, -3), "left": (11, -5), "right": (11, -5)}},
+    "backpack":   {"slot": "back",  "color": (146, 96, 46),   "size": 16,
+                   "offsets": {"down": (0, -7), "up": (0, 7), "left": (7, 0), "right": (-7, 0)}},
+    "cape_red":   {"slot": "back",  "color": (176, 34, 44),   "size": 20,
+                   "offsets": {"down": (0, -9), "up": (0, 9), "left": (9, 0), "right": (-9, 0)}},
+}
 
 
+# ============================================================
+# Хелперы текстур
+# ============================================================
+def draw_tex(tex, x, y, w, h, alpha=255):
+    rect = arcade.rect.XYWH(x, y, w, h)
+    fn = getattr(arcade, "draw_texture_rect", None)
+    if fn is not None:
+        try:
+            fn(tex, rect, alpha=alpha)
+        except TypeError:
+            fn(tex, rect)
+    else:
+        arcade.draw_texture_rectangle(x, y, w, h, tex, 0, alpha)
+
+
+def make_darkness(inner, outer, edge_alpha, power=1.8):
+    img = Image.new("RGBA", (TEX_SIZE, TEX_SIZE), (0, 0, 0, edge_alpha))
+    d = ImageDraw.Draw(img)
+    c = TEX_SIZE / 2
+    k = TEX_SIZE / DARK_SIZE
+    ri, ro = inner * k, outer * k
+    for i in range(120, 0, -1):
+        t = i / 120
+        r = ri + (ro - ri) * t
+        a = int(edge_alpha * t ** power)
+        d.ellipse([c - r, c - r, c + r, c + r], fill=(0, 0, 0, a))
+    if ri > 0:
+        d.ellipse([c - ri, c - ri, c + ri, c + ri], fill=(0, 0, 0, 0))
+    return arcade.Texture(
+        img,
+        hit_box_points=[(0, 0), (TEX_SIZE, 0), (TEX_SIZE, TEX_SIZE), (0, TEX_SIZE)],
+    )
+
+
+# ============================================================
+# Лабиринт
+# ============================================================
 class Maze:
-    """Карта и генерация лабиринта"""
-
     def __init__(self, seed, width_tiles, height_tiles):
         self.seed = seed
         self.width = width_tiles
@@ -20,19 +87,15 @@ class Maze:
         self._generate()
 
     def _generate(self):
-        # бэктрекинг, детерминированно по seed, только НЕЧЕТНЫЕ РАЗМЕРЫ!!!
         random.seed(self.seed)
-        self.grid = [[1 for _ in range(self.width)] for _ in range(self.height)]
-
+        self.grid = [[1] * self.width for _ in range(self.height)]
         self.grid[1][1] = 0
         stack = [(1, 1)]
         directions = [(0, -2), (0, 2), (-2, 0), (2, 0)]
-
         while stack:
             cx, cy = stack[-1]
             random.shuffle(directions)
             moved = False
-
             for dx, dy in directions:
                 nx, ny = cx + dx, cy + dy
                 if 0 < nx < self.width - 1 and 0 < ny < self.height - 1 and self.grid[ny][nx] == 1:
@@ -41,21 +104,20 @@ class Maze:
                     stack.append((nx, ny))
                     moved = True
                     break
-
             if not moved:
                 stack.pop()
 
     def is_wall(self, x, y):
-        # проверка границ, выход за карту считаем стеной
         if x < 0 or x >= self.width or y < 0 or y >= self.height:
             return True
         return self.grid[y][x] == 1
 
-    def _nearest_passage(self, start_x, start_y):
-        visited = set()
-        queue = [(start_x, start_y)]
-        visited.add((start_x, start_y))
+    def center(self, cx, cy):
+        return cx * TILE_SIZE + TILE_SIZE / 2, cy * TILE_SIZE + TILE_SIZE / 2
 
+    def _nearest_passage(self, start_x, start_y):
+        visited = {(start_x, start_y)}
+        queue = [(start_x, start_y)]
         while queue:
             x, y = queue.pop(0)
             if not self.is_wall(x, y):
@@ -65,274 +127,410 @@ class Maze:
                 if 0 <= nx < self.width and 0 <= ny < self.height and (nx, ny) not in visited:
                     visited.add((nx, ny))
                     queue.append((nx, ny))
-        return None
+        return (1, 1)
 
     def find_spawn_points(self, count):
-        """Находит точки спавна по периметру карты"""
         perimeter = [
-            (0, 0),                                    # верхний левый
-            (self.width - 1, 0),                       # верхний правый
-            (0, self.height - 1),                      # нижний левый
-            (self.width - 1, self.height - 1),         # нижний правый
-            (self.width // 2, 0),                      # середина верха
-            (self.width // 2, self.height - 1),        # середина низа
-            (0, self.height // 2),                     # середина лева
-            (self.width - 1, self.height // 2),        # середина права
+            (0, 0), (self.width - 1, 0),
+            (0, self.height - 1), (self.width - 1, self.height - 1),
+            (self.width // 2, 0), (self.width // 2, self.height - 1),
+            (0, self.height // 2), (self.width - 1, self.height // 2),
         ]
-
-        spawns = []
-        used = set()
+        spawns, used = [], set()
         for px, py in perimeter:
             if len(spawns) >= count:
                 break
             found = self._nearest_passage(px, py)
-            if found and found not in used:
+            if found not in used:
                 spawns.append(found)
                 used.add(found)
-
         return spawns
 
     def find_exit(self, spawns):
-        if not spawns:
-            spawns = [(self.width // 2, self.height // 2)]
-            
         dist = [[-1] * self.width for _ in range(self.height)]
         queue = []
-        
         for sx, sy in spawns:
             dist[sy][sx] = 0
             queue.append((sx, sy))
-            
-        max_dist = 0
-        farthest = (self.width // 2, self.height // 2)
-        
+        farthest, max_dist = spawns[0], 0
         while queue:
             x, y = queue.pop(0)
-            
-            if dist[y][x] >= max_dist:
-                max_dist = dist[y][x]
-                farthest = (x, y)
-                
+            if dist[y][x] > max_dist:
+                max_dist, farthest = dist[y][x], (x, y)
             for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
                 nx, ny = x + dx, y + dy
-                if 0 <= nx < self.width and 0 <= ny < self.height and dist[ny][nx] == -1 and not self.is_wall(nx, ny):
+                if not self.is_wall(nx, ny) and dist[ny][nx] == -1:
                     dist[ny][nx] = dist[y][x] + 1
                     queue.append((nx, ny))
-                    
         return farthest
 
-    def draw(self):
-        # отрисовка стен и пола, только видимые тайлы
+    def dead_ends(self):
+        spots = []
+        for y in range(1, self.height - 1):
+            for x in range(1, self.width - 1):
+                if self.grid[y][x] == 0:
+                    n = 0
+                    for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                        if not self.is_wall(x + dx, y + dy):
+                            n += 1
+                    if n == 1:
+                        spots.append((x, y))
+        return spots
+
+    def build_walls(self):
+        walls = arcade.SpriteList()
         for y in range(self.height):
             for x in range(self.width):
-                color = (60, 60, 70) if self.grid[y][x] == 1 else (20, 20, 25)
-                arcade.draw_rectangle_filled(
-                    x * TILE_SIZE + TILE_SIZE / 2,
-                    y * TILE_SIZE + TILE_SIZE / 2,
-                    TILE_SIZE, TILE_SIZE,
-                    color=color
-                )
+                if self.grid[y][x] == 1:
+                    s = arcade.SpriteSolidColor(TILE_SIZE, TILE_SIZE, color=(60, 60, 70))
+                    s.position = self.center(x, y)
+                    walls.append(s)
+        return walls
 
 
-class Animation:
-
-    def __init__(self, frames, frame_duration=0.1):
-        self.frames = frames
-        self.frame_duration = frame_duration
-        self.current_frame = 0
-        self.timer = 0.0
-
-    def update(self, dt):
-        self.timer += dt
-        if self.timer >= self.frame_duration:
-            self.timer = 0.0
-            self.current_frame = (self.current_frame + 1) % len(self.frames)
-
-    def get_texture(self):
-        return self.frames[self.current_frame]
-
-
-class Player:
-    """Позиция, движение и анимации персонажа"""
-
-    def __init__(self, x, y):
-        self.x = x
-        self.y = y
-        self.dx = 0.0
-        self.dy = 0.0
-        self.radius = PLAYER_RADIUS
+# ============================================================
+# Игрок
+# ============================================================
+class Player(arcade.SpriteSolidColor):
+    def __init__(self, x, y, skin="default"):
+        super().__init__(PLAYER_RADIUS * 2, PLAYER_RADIUS * 2, SKINS[skin])
+        self.position = (x, y)
+        self.skin_name = skin
+        self.equipped = {"head": None, "hands": None, "back": None}
         self.torch_on = True
         self.facing = "down"
-        self.current_animation = "idle"
-        self.animations = {
-            "idle": None,
-            "walk": None,
-            "torch_on": None,
-            "torch_off": None,
-        }
 
-    def move(self, dx, dy, maze, dt):
-        """Движение с раздельными коллизиями"""
-        if dx == 0 and dy == 0:
-            self.set_animation("idle")
-            return
+    def set_skin(self, name):
+        if name in SKINS:
+            self.skin_name = name
+            self.color = SKINS[name]
 
-        self.set_animation("walk")
+    def equip(self, name):
+        if name in ACCESSORIES:
+            self.equipped[ACCESSORIES[name]["slot"]] = name
 
-        # Нормализация диагонали
-        length = (dx * dx + dy * dy) ** 0.5
-        if length > 0:
-            dx = (dx / length) * PLAYER_SPEED * dt
-            dy = (dy / length) * PLAYER_SPEED * dt
+    def unequip(self, slot):
+        self.equipped[slot] = None
 
-        # Движение по оси X и проверка коллизий
-        new_x = self.x + dx
-        if not self._check_collision(new_x, self.y, maze):
-            self.x = new_x
+    def draw_body(self):
+        cx, cy = self.center_x, self.center_y
+        f = self.facing
 
-        # Движение по оси Y и проверка коллизий
-        new_y = self.y + dy
-        if not self._check_collision(self.x, new_y, maze):
-            self.y = new_y
-    
-    def _check_collision(self, x, y, maze):
+        back = self.equipped["back"]
+        if back:
+            a = ACCESSORIES[back]
+            dx, dy = a["offsets"][f]
+            arcade.draw_rect_filled(
+                arcade.rect.XYWH(cx + dx, cy + dy, a["size"], a["size"]), color=a["color"])
 
-        r = self.radius
-        # Квадрат хитбоксов
-        points = [
-            (x - r, y - r),  # верхний левый
-            (x + r, y - r),  # верхний правый
-            (x - r, y + r),  # нижний левый
-            (x + r, y + r)   # нижний правый
-        ]
-        
-        for px, py in points:
-            tx = int(px // TILE_SIZE)
-            ty = int(py // TILE_SIZE)
-            if maze.is_wall(tx, ty):
-                return True  # 
-                
-        return False
-    
-    def update(self, dt, maze, keys):
-        """update :/"""
-        dx = 0.0
-        dy = 0.0
+        arcade.draw_rect_filled(
+            arcade.rect.XYWH(cx, cy, PLAYER_RADIUS * 2, PLAYER_RADIUS * 2), color=self.color)
 
-        if keys.get("up", False) or keys.get("w", False):
-            dy += 1
-            self.facing = "up"
-        if keys.get("down", False) or keys.get("s", False):
-            dy -= 1
-            self.facing = "down"
-        if keys.get("left", False) or keys.get("a", False):
-            dx -= 1
-            self.facing = "left"
-        if keys.get("right", False) or keys.get("d", False):
-            dx += 1
-            self.facing = "right"
+        hands = self.equipped["hands"]
+        if hands:
+            a = ACCESSORIES[hands]
+            dx, dy = a["offsets"][f]
+            r = a["size"] / 2
+            arcade.draw_circle_filled(cx + dx, cy + dy, r, a["color"])
+            arcade.draw_circle_filled(cx - dx, cy + dy, r, a["color"])
 
-        self.move(dx, dy, maze, dt)
+        head = self.equipped["head"]
+        if head:
+            a = ACCESSORIES[head]
+            dx, dy = a["offsets"][f]
+            arcade.draw_rect_filled(
+                arcade.rect.XYWH(cx + dx, cy + dy, a["size"], 6), color=a["color"])
 
-        if self.animations.get(self.current_animation):
-            self.animations[self.current_animation].update(dt)
 
-    def set_animation(self, name):
-        if name != self.current_animation:
-            self.current_animation = name
-            anim = self.animations.get(name)
-            if anim:
-                anim.current_frame = 0
-                anim.timer = 0.0
-
-    def toggle_torch(self):
-        # TODO переключить факел и звук горения
-        self.torch_on = not self.torch_on
-
-    def draw(self):
-        """Временная отрисовка TODO: Поменять"""
-        arcade.draw_circle_filled(self.x, self.y, self.radius, arcade.color.YELLOW)
-        
-        if self.torch_on:
-            for r, alpha in [(TORCH_RADIUS, 30), (TORCH_RADIUS * 0.7, 50), (TORCH_RADIUS * 0.4, 80)]:
-                arcade.draw_circle_filled(self.x, self.y, r, (255, 150, 50, alpha))
-
+# ============================================================
+# Игровой вид
+# ============================================================
 class GameView(arcade.View):
-    """Игровой вид"""
-
-    def __init__(self, seed=42, width_tiles=41, height_tiles=41, net=None):
+    def __init__(self, seed=42, width_tiles=41, height_tiles=41, net=None, is_host=True):
         super().__init__()
-        self.net = net  # Для мультиплеера
+        self.net = net
+        self.is_host = is_host
+        self.my_id = 1 if is_host else 2
+
         self.maze = Maze(seed, width_tiles, height_tiles)
         self.world_width = width_tiles * TILE_SIZE
         self.world_height = height_tiles * TILE_SIZE
-        
-        # Спавн игрока в первой найденной точке
-        spawns = self.maze.find_spawn_points(1)
-        spawn_x, spawn_y = spawns[0]
-        self.player = Player(spawn_x * TILE_SIZE + TILE_SIZE / 2, spawn_y * TILE_SIZE + TILE_SIZE / 2)
-        
-        self.camera = arcade.Camera2D()
-        self.keys = {
-            "up": False, "down": False, "left": False, "right": False,
-            "w": False, "s": False, "a": False, "d": False
+        self.wall_list = self.maze.build_walls()
+
+        # сундуки в тупиках
+        spots = self.maze.dead_ends()
+        random.shuffle(spots)
+        self.chests_total = min(6, len(spots))
+        self.chests_opened = 0
+        self.chest_list = arcade.SpriteList()
+        for cx, cy in spots[:self.chests_total]:
+            s = arcade.SpriteSolidColor(28, 22, color=(150, 108, 24))
+            s.position = self.maze.center(cx, cy)
+            self.chest_list.append(s)
+
+        spawns = self.maze.find_spawn_points(2)
+        self.players = {
+            1: Player(*self.maze.center(*spawns[0])),
+            2: Player(*self.maze.center(*spawns[1]), skin="ninja"),
         }
-        self._load_animations()
+        self.player = self.players[self.my_id]
 
-    def _load_animations(self):
-        # TODO загрузить кадры из assets, sprites, и собрать Animation
-        pass
+        self.engines = {}
+        for pid, p in self.players.items():
+            self.engines[pid] = arcade.PhysicsEngineSimple(p, self.wall_list)
 
+        self.exit_pos = self.maze.center(*self.maze.find_exit(spawns))
+
+        self.camera = arcade.Camera2D()
+        self.keys = {k: False for k in ("up", "down", "left", "right", "w", "s", "a", "d")}
+
+        # сеть
+        self.inputs = {1: (0, 0), 2: (0, 0)}
+        self.snap = {}
+        self.net_timer = 0.0
+
+        # звук
+        self.sfx = SoundBank() if SoundBank is not None else None
+        self.torch_handle = None
+        self.step_loops = {pid: None for pid in self.players}
+        self.prev_pos = {pid: (p.center_x, p.center_y) for pid, p in self.players.items()}
+
+        # темнота и свечение
+        self.dark_on = make_darkness(TORCH_RADIUS * 0.3, TORCH_RADIUS, 232)
+        self.dark_off = make_darkness(0, 12, 250)
+        self.glow = arcade.make_soft_circle_texture(
+            TORCH_RADIUS * 2, (255, 150, 50, 255), center_alpha=120, outer_alpha=0)
+
+        print("[game] звук:", "есть" if self.sfx else "НЕТ (sound.py не загрузился)")
+
+    # ---------- сеть ----------
+    def _read_dir(self):
+        dx = dy = 0
+        if self.keys["up"] or self.keys["w"]:
+            dy += 1
+        if self.keys["down"] or self.keys["s"]:
+            dy -= 1
+        if self.keys["left"] or self.keys["a"]:
+            dx -= 1
+        if self.keys["right"] or self.keys["d"]:
+            dx += 1
+        return dx, dy
+
+    def _move(self, pid, dx, dy, dt):
+        p = self.players[pid]
+        if dx or dy:
+            length = (dx * dx + dy * dy) ** 0.5
+            p.change_x = dx / length * PLAYER_SPEED * dt
+            p.change_y = dy / length * PLAYER_SPEED * dt
+            if abs(dy) >= abs(dx):
+                p.facing = "up" if dy > 0 else "down"
+            else:
+                p.facing = "right" if dx > 0 else "left"
+        else:
+            p.change_x = p.change_y = 0
+        self.engines[pid].update()
+
+    def _net(self, dt):
+        if not self.net:
+            return
+        pkt = self.net.get_packet(block=False)
+        while pkt:
+            kind, data, _ = pkt
+            if self.is_host and kind == "INPUT":
+                self.inputs[2] = tuple(data.get("d", (0, 0)))
+                self.players[2].torch_on = bool(data.get("t", True))
+            if not self.is_host and kind == "SNAP":
+                self.snap = data.get("p", {})
+            pkt = self.net.get_packet(block=False)
+
+        self.net_timer += dt
+        if self.net_timer < 0.05:
+            return
+        self.net_timer = 0.0
+        if self.is_host:
+            payload = {}
+            for pid, p in self.players.items():
+                payload[pid] = [round(p.center_x, 1), round(p.center_y, 1),
+                                p.facing, p.torch_on]
+            self.net.send("SNAP", {"p": payload})
+        else:
+            self.net.send("INPUT", {"d": list(self._read_dir()),
+                                    "t": self.player.torch_on})
+
+    # ---------- звук ----------
+    def _step_vol_pan(self, pid, pl):
+        if pid == self.my_id:
+            return 0.5, 0.0
+        dx = pl.center_x - self.player.center_x
+        dy = pl.center_y - self.player.center_y
+        dist = math.hypot(dx, dy)
+        if dist > STEP_RANGE:
+            return 0.0, 0.0
+        return (1 - dist / STEP_RANGE) * 0.7, max(-1.0, min(1.0, dx / 400))
+
+    def _steps(self, dt):
+        if self.sfx is None:
+            return
+        for pid, pl in self.players.items():
+            px, py = self.prev_pos[pid]
+            moved = math.hypot(pl.center_x - px, pl.center_y - py)
+            self.prev_pos[pid] = (pl.center_x, pl.center_y)
+            moving = moved >= 0.5
+            handle = self.step_loops[pid]
+
+            if moving and handle is None:
+                vol, pan = self._step_vol_pan(pid, pl)
+                self.step_loops[pid] = self.sfx.start_loop("step", vol, pan)
+            elif moving and handle is not None:
+                vol, pan = self._step_vol_pan(pid, pl)
+                self.sfx.set_loop(handle, vol, pan)
+            elif not moving and handle is not None:
+                self.sfx.stop_loop(handle)
+                self.step_loops[pid] = None
+
+    def _torch_sound(self):
+        if self.sfx is None:
+            return
+        if self.player.torch_on and self.torch_handle is None:
+            self.torch_handle = self.sfx.start_loop("torch", 0.3)
+        if not self.player.torch_on and self.torch_handle is not None:
+            self.sfx.stop_loop(self.torch_handle)
+            self.torch_handle = None
+
+    # ---------- цикл ----------
     def on_update(self, delta_time):
-        # Игрок
-        self.player.update(delta_time, self.maze, self.keys)
-        
-        target_x = self.player.x - self.window.width / 2
-        target_y = self.player.y - self.window.height / 2
-        
-        target_x = max(0, min(target_x, self.world_width - self.window.width))
-        target_y = max(0, min(target_y, self.world_height - self.window.height))
-        
-        self.camera.position = (target_x, target_y)
+        dt = delta_time
+        self._net(dt)
+        own = self._read_dir()
+
+        if self.is_host:
+            self.inputs[1] = own
+            for pid in (1, 2):
+                self._move(pid, *self.inputs[pid], dt)
+        else:
+            self._move(self.my_id, *own, dt)
+            for key, info in self.snap.items():
+                pid = int(key)
+                if pid == self.my_id:
+                    continue
+                p = self.players[pid]
+                tx, ty, facing, torch = info
+                p.center_x += (tx - p.center_x) * min(1.0, dt * 12)
+                p.center_y += (ty - p.center_y) * min(1.0, dt * 12)
+                p.facing = facing
+                p.torch_on = bool(torch)
+            me = self.snap.get(str(self.my_id))
+            if me and abs(self.player.center_x - me[0]) + abs(self.player.center_y - me[1]) > 60:
+                self.player.center_x, self.player.center_y = me[0], me[1]
+
+        # касание сундука = открыть
+        hit = arcade.check_for_collision_with_list(self.player, self.chest_list)
+        for chest in hit:
+            chest.remove_from_sprite_lists()
+            self.chests_opened += 1
+            if self.sfx:
+                self.sfx.play("chest", 0.9)
+
+        half_w = self.window.width / 2
+        half_h = self.window.height / 2
+        tx = max(half_w, min(self.player.center_x, self.world_width - half_w))
+        ty = max(half_h, min(self.player.center_y, self.world_height - half_h))
+        cx, cy = self.camera.position
+        self.camera.position = (cx + (tx - cx) * 0.15, cy + (ty - cy) * 0.15)
+
+        self._steps(dt)
+        self._torch_sound()
 
     def on_key_press(self, key, modifiers):
         if key in (arcade.key.UP, arcade.key.W):
-            self.keys["up"] = True
-            self.keys["w"] = True
+            self.keys["up"] = self.keys["w"] = True
         if key in (arcade.key.DOWN, arcade.key.S):
-            self.keys["down"] = True
-            self.keys["s"] = True
+            self.keys["down"] = self.keys["s"] = True
         if key in (arcade.key.LEFT, arcade.key.A):
-            self.keys["left"] = True
-            self.keys["a"] = True
+            self.keys["left"] = self.keys["a"] = True
         if key in (arcade.key.RIGHT, arcade.key.D):
-            self.keys["right"] = True
-            self.keys["d"] = True
-            
+            self.keys["right"] = self.keys["d"] = True
         if key == arcade.key.F:
-            self.player.toggle_torch()
+            self.player.torch_on = not self.player.torch_on
+        if key == arcade.key.T and self.sfx:
+            self.sfx.play("step", 1.0)
+        if key == arcade.key.KEY_1:
+            self.player.equip("crown")
+        if key == arcade.key.KEY_2:
+            self.player.equip("beanie")
+        if key == arcade.key.KEY_3:
+            self.player.equip("hat_wizard")
+        if key == arcade.key.KEY_4:
+            self.player.equip("bracelet")
+        if key == arcade.key.KEY_5:
+            self.player.equip("backpack")
+        if key == arcade.key.KEY_6:
+            self.player.equip("cape_red")
+        if key == arcade.key.KEY_0:
+            for slot in ("head", "hands", "back"):
+                self.player.unequip(slot)
+        if key == arcade.key.Z:
+            names = list(SKINS)
+            i = names.index(self.player.skin_name)
+            self.player.set_skin(names[(i + 1) % len(names)])
         if key == arcade.key.ESCAPE:
             arcade.close_window()
 
     def on_key_release(self, key, modifiers):
         if key in (arcade.key.UP, arcade.key.W):
-            self.keys["up"] = False
-            self.keys["w"] = False
+            self.keys["up"] = self.keys["w"] = False
         if key in (arcade.key.DOWN, arcade.key.S):
-            self.keys["down"] = False
-            self.keys["s"] = False
+            self.keys["down"] = self.keys["s"] = False
         if key in (arcade.key.LEFT, arcade.key.A):
-            self.keys["left"] = False
-            self.keys["a"] = False
+            self.keys["left"] = self.keys["a"] = False
         if key in (arcade.key.RIGHT, arcade.key.D):
-            self.keys["right"] = False
-            self.keys["d"] = False
-    
+            self.keys["right"] = self.keys["d"] = False
+
     def on_draw(self):
         self.clear(color=(10, 10, 15))
         self.camera.use()
-        
-        self.maze.draw()
-        self.player.draw()
-        
-        # TODO: темнота позже
+        p = self.player
+
+        # пол
+        arcade.draw_rect_filled(
+            arcade.rect.XYWH(self.world_width / 2, self.world_height / 2,
+                             self.world_width, self.world_height),
+            color=(24, 25, 34))
+
+        # сундуки на полу
+        self.chest_list.draw()
+
+        # тела под стенами (окклюзия)
+        for pl in self.players.values():
+            pl.draw_body()
+
+        # стены
+        self.wall_list.draw()
+
+        # темнота поверх мира
+        dark = self.dark_on if p.torch_on else self.dark_off
+        draw_tex(dark, p.center_x, p.center_y, DARK_SIZE, DARK_SIZE)
+
+        # свечение факелов поверх темноты
+        for pid, pl in self.players.items():
+            if pid != self.my_id and pl.torch_on:
+                draw_tex(self.glow, pl.center_x, pl.center_y,
+                         TORCH_RADIUS * 2, TORCH_RADIUS * 2, 190)
+        if p.torch_on:
+            draw_tex(self.glow, p.center_x, p.center_y,
+                     TORCH_RADIUS * 2, TORCH_RADIUS * 2, 170)
+
+        # HUD
+        self.window.default_camera.use()
+        state = "ВКЛ" if p.torch_on else "ВЫКЛ"
+        role = "ХОСТ" if self.is_host else "КЛИЕНТ"
+        arcade.draw_text(f"{role} · игрок {self.my_id} · факел {state} (F)",
+                         10, self.window.height - 30, (255, 200, 100), 15)
+        eq = self.player.equipped
+        arcade.draw_text(f"скин: {self.player.skin_name}(Z)   голова: {eq['head'] or '—'}   "
+                         f"руки: {eq['hands'] or '—'}   спина: {eq['back'] or '—'}",
+                         10, self.window.height - 52, (150, 150, 160), 13)
+        arcade.draw_text(f"сундуки: {self.chests_opened}/{self.chests_total}",
+                         10, self.window.height - 74, (255, 200, 70), 14)
+        arcade.draw_text("1-6 экипировка · 0 снять · Z скин · T тест звука · ESC выход",
+                         10, self.window.height - 96, (120, 124, 145), 12)
